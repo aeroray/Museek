@@ -6,10 +6,15 @@ import { formatDuration, remoteId } from "@/lib/utils"
 
 // Ported from lx-music-desktop: src/renderer/utils/musicSdk/wy/musicSearch.js
 // NetEase Cloud Music. Uses the "eapi" request signing (AES-128-ECB + MD5),
-// ported inline from wy/utils/crypto.js + wy/utils/index.js. The simplest
-// working endpoint lx-music uses: /api/search/song/list/page via the
-// /eapi/batch gateway. eapi params are AES-128-ECB-encrypted hex (uppercase),
-// posted as an x-www-form-urlencoded "params" field.
+// ported inline from wy/utils/crypto.js + wy/utils/index.js.
+//
+// This used to search through `/api/search/song/list/page` on the `/eapi/batch`
+// gateway. In 2026 NetEase stopped serving search results there: the gateway
+// still answers HTTP 200, but with `{"code":400,"message":"搜索结果空，请稍后重试"}`
+// and no `data`. That is why NetEase search returned nothing at all while every
+// other NetEase feature kept working. Song search now goes through
+// `/api/cloudsearch/pc` (type 1), the same endpoint the album and playlist
+// searches in this codebase already used — it was never affected.
 
 interface WySingerRaw {
   name?: string
@@ -44,18 +49,39 @@ interface WySimpleSongRaw {
   l?: WyBrItemRaw
 }
 
-interface WyResourceRaw {
-  baseInfo?: {
-    simpleSongData?: WySimpleSongRaw
+interface WyCloudSearchResponse {
+  code?: number
+  result?: {
+    songs?: WySimpleSongRaw[]
+    songCount?: number
   }
 }
 
-interface WySearchResponse {
-  code?: number
-  data?: {
-    resources?: WyResourceRaw[]
-    totalCount?: number
-  }
+const EAPI_BASE = "http://interface.music.163.com/eapi"
+
+const WY_HEADERS = {
+  "Content-Type": "application/x-www-form-urlencoded",
+  "User-Agent":
+    "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/60.0.3112.90 Safari/537.36",
+  origin: "https://music.163.com",
+}
+
+/**
+ * POST one signed `/eapi/*` call. `path` is the `/api/*` path the signature
+ * covers; the request URL is the same path with `/api` swapped for `/eapi`.
+ */
+async function postEapi(
+  path: string,
+  payload: Record<string, unknown>
+): Promise<Record<string, unknown>> {
+  const url = `${EAPI_BASE}${path.replace(/^\/api/, "")}`
+  const res = await tauriFetch(url, {
+    method: "POST",
+    headers: WY_HEADERS,
+    body: new URLSearchParams(eapi(path, payload)).toString(),
+  })
+  if (!res.ok) throw new Error(`NetEase ${path} failed: ${res.status}`)
+  return (await res.json()) as Record<string, unknown>
 }
 
 // Mirrors common/utils/common.ts sizeFormate
@@ -128,12 +154,14 @@ function normalizeWySong(item: WySimpleSongRaw): MusicInfo {
   }
 }
 
-function handleResult(resources: WyResourceRaw[] | undefined): MusicInfo[] {
-  if (!resources) return []
+function handleSongs(songs: WySimpleSongRaw[] | undefined): MusicInfo[] {
+  if (!Array.isArray(songs)) return []
   const list: MusicInfo[] = []
-  for (const res of resources) {
-    const song = res.baseInfo?.simpleSongData
-    if (song) list.push(normalizeWySong(song))
+  for (const song of songs) {
+    // A hit without an id cannot be played or de-duped; skip it rather than
+    // emitting a row that fails on click.
+    if (song.id == null) continue
+    list.push(normalizeWySong(song))
   }
   return list
 }
@@ -143,38 +171,25 @@ export async function searchWangyi(
   page = 1,
   limit = 30
 ): Promise<SearchResult> {
-  const apiPath = "/api/search/song/list/page"
-  const payload = {
-    keyword: query,
-    needCorrect: "1",
-    channel: "typing",
+  // `total: true` on every page: cloudsearch then reports `songCount` each time,
+  // so later pages keep a real total instead of dropping it. The old endpoint
+  // only reported it on page 1, which the store had to work around.
+  const raw = await postEapi("/api/cloudsearch/pc", {
+    s: query,
+    type: 1,
     offset: limit * (page - 1),
-    scene: "normal",
-    total: page === 1,
     limit,
-  }
-
-  const form = eapi(apiPath, payload)
-  const body = new URLSearchParams(form).toString()
-
-  const res = await tauriFetch("http://interface.music.163.com/eapi/batch", {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/x-www-form-urlencoded",
-      "User-Agent":
-        "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/60.0.3112.90 Safari/537.36",
-      origin: "https://music.163.com",
-    },
-    body,
+    total: true,
   })
 
-  if (!res.ok) throw new Error(`NetEase search failed: ${res.status}`)
+  const data = raw as unknown as WyCloudSearchResponse
+  if (!data || data.code !== 200) {
+    const message = (raw as { message?: string }).message
+    throw new Error(message ? `NetEase search failed: ${message}` : "NetEase search failed: bad response")
+  }
 
-  const data = (await res.json()) as WySearchResponse
-  if (!data || data.code !== 200) throw new Error("NetEase search failed: bad response")
-
-  const list = handleResult(data.data?.resources ?? [])
-  const total = data.data?.totalCount ?? 0
+  const list = handleSongs(data.result?.songs)
+  const total = data.result?.songCount ?? 0
 
   return {
     list,
@@ -196,21 +211,10 @@ export async function fetchWySongDetail(
 ): Promise<MusicInfo | null> {
   if (!id) return null
   try {
-    const apiPath = "/api/v3/song/detail"
-    const form = eapi(apiPath, { c: JSON.stringify([{ id }]) })
-    const body = new URLSearchParams(form).toString()
-    const res = await tauriFetch("http://interface.music.163.com/eapi/batch", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/x-www-form-urlencoded",
-        "User-Agent":
-          "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/60.0.3112.90 Safari/537.36",
-        origin: "https://music.163.com",
-      },
-      body,
+    const raw = await postEapi("/api/v3/song/detail", {
+      c: JSON.stringify([{ id }]),
     })
-    if (!res.ok) return null
-    const data = (await res.json()) as WySongDetailResponse
+    const data = raw as unknown as WySongDetailResponse
     const song = data.songs?.[0]
     if (!song || data.code !== 200) return null
     return normalizeWySong(song)

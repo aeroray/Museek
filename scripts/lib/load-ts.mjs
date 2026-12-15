@@ -40,9 +40,18 @@ function esbuildEntry() {
 }
 
 /**
+ * @param {{ external?: string[], banner?: string }} [options]
+ *   `external` names specifiers left unresolved at build time. The default
+ *   `platform: "neutral"` is right for pure browser modules, but a dependency
+ *   may still `require("crypto")` on a path the bundler keeps (js-md5 does when
+ *   it thinks it is on Node). Marking those external keeps the build going, and
+ *   `banner` supplies a real `require` so the emitted CommonJS shim resolves them
+ *   natively instead of throwing "Dynamic require is not supported".
  * @returns {(relPath: string) => Promise<Record<string, unknown>>}
  */
-export function createTsLoader() {
+export function createTsLoader(options = {}) {
+  const external = options.external ?? []
+  const banner = options.banner ?? null
   const cache = new Map()
   let workDir = null
   let counter = 0
@@ -77,6 +86,8 @@ export function createTsLoader() {
       logLevel: "silent",
       alias: { "@": join(root, "src") },
       define: { "process.env.NODE_ENV": '"production"' },
+      external,
+      ...(banner ? { banner: { js: banner } } : {}),
     })
 
     const mod = await import(pathToFileURL(outfile).href)

@@ -2,6 +2,16 @@
 
 Entries are newest first.
 
+## 2026-12-15
+
+- Fixed upstream search breakage on two platforms and pinned both. NetEase moved song search off `/api/search/song/list/page`: the `/eapi/batch` gateway now answers HTTP 200 with `{"code":400,"message":"搜索结果空，请稍后重试"}` and no `data`, so NetEase search silently returned nothing. `src/lib/search/wy.ts` now uses the signed `/api/cloudsearch/pc` endpoint with `type: 1` and `total: true` on every page. Migu's jadeite search returned `code: "000000"` with `lyricResultData` and no `songResultData` because the request asked for `lyricSong`/`bestShow`; both are now `0`, and a response without song rows is no longer accepted as a result page so the legacy fallback runs.
+
+- Extended `scripts/lib/load-ts.mjs` with optional `external` and `banner` options. Its default `platform: "neutral"` build fails on `js-md5`, which pulls in `require("crypto")` when it thinks it is on Node; a real `require` banner lets a check exercise the same eapi signature the app builds. All 42 checks and `pnpm build` pass.
+
+- Fixed "cannot play from search results" (toast "无法播放，请换其他音源", `player.err.invalidAudio`). Ran the user's 35 installed scripts in a Node harness against a live song: `幻音音源` returns a proxy URL in ~80 ms without calling upstream, and that host no longer resolves (ENOTFOUND); `忆音音源` returns one that answers 522. `audioUrlProbe.ts`'s `fetchContentLength` returned `null` on a thrown probe or empty 5xx, and `looksLikeRealAudio` treats `null` as audio, so the dead link won `raceMusicUrlWave` and real CDNs responding ~250 ms later never got a turn. The probe now rejects a URL whose host it could not confirm (DNS/connection failure, or non-2xx Range GET without a successful HEAD), while still accepting reachable chunked audio and HEAD-verified hosts. Verified by re-running the race: three queued search songs now resolve to working `126.net` MP3 links, including a VIP-restricted track the built-in URL API refuses. Pinned by `scripts/check-audio-url-probe.mjs` (fails on the old code, 12 cases). 43/43 checks and `pnpm build` pass.
+
+- Corrected the earlier note in this session: NetEase's built-in URL API only serves some search hits (7/30 for "周杰伦", 2/30 for "Taylor Swift"); Migu exposes no public play URL. That is expected, not the defect. The defect was the fail-open probe, which also explains `listenLog` entries cut after ~1–5 s (the play resolved to a dead URL and errored out).
+
 ## 2026-11-02
 
 - Added a `playback` decision: the queue list uses the shared `ScrollArea`, and Clear is a drawer-header action, not a footer under the opening pointer. Pinned by `scripts/check-queue-ui.mjs`.

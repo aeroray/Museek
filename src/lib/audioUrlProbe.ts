@@ -81,15 +81,19 @@ export function isRejectableContentType(ct: string | null): boolean {
 
 async function fetchContentLength(url: string): Promise<number | null> {
   const cdn = cdnHeadersForUrl(url)
+  let reachable = false
   try {
     const head = await httpFetch(url, { method: "HEAD", headers: cdn })
     if (head.ok) {
+      reachable = true
       if (isRejectableContentType(head.headers.get("content-type"))) return REJECT
       const len = parseInt(head.headers.get("content-length") || "", 10)
       if (len > 0) return len
     }
+    // A non-2xx HEAD is not proof either way: some CDNs answer HEAD with 403/405
+    // while a GET serves the file. Let the Range probe below decide.
   } catch {
-    /* fall through */
+    /* HEAD is optional; fall through to the Range probe. */
   }
   try {
     // Small Range probe: sniff magic bytes when the CDN honours Range (206).
@@ -100,6 +104,14 @@ async function fetchContentLength(url: string): Promise<number | null> {
     })
     const ct = ranged.headers.get("content-type")
     if (isRejectableContentType(ct)) return REJECT
+    // An HTTP error status is a failed probe, not an inconclusive one. DNS-proxy
+    // errors (522/523), dead upstreams and gateway time-outs come back with an
+    // empty body; they used to fall through as "no length" and pass the
+    // fail-open in `looksLikeRealAudio`, so dead links won the source race.
+    // If HEAD already answered for the URL, keep treating the Range failure as
+    // inconclusive rather than discarding a host known to be alive.
+    if (!ranged.ok) return reachable ? null : REJECT
+    reachable = true
 
     const cr = ranged.headers.get("content-range")
     if (cr) {
@@ -124,7 +136,11 @@ async function fetchContentLength(url: string): Promise<number | null> {
     }
     if (len > 1) return len
   } catch {
-    /* fail open */
+    /* The probe itself failed (DNS failure, refused connection, reset). Only
+       treat that as "couldn't tell" when the HEAD already proved the host
+       answers for this URL; a host that cannot be reached at all is not audio
+       and must fail over to the next source. */
+    return reachable ? null : REJECT
   }
   return null
 }

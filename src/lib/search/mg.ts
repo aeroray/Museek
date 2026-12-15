@@ -12,6 +12,12 @@ import { formatDuration, parseDurationSeconds } from "@/lib/utils";
 // Ported from lx-music-desktop: src/renderer/utils/musicSdk/mg/musicSearch.js
 // Prefer the signed jadeite v3 searchAll endpoint, then fall back to Migu's
 // still-live MIGUM2.0 search endpoint when jadeite rejects the request.
+//
+// Careful with `searchSwitch`. The request used to ask for `lyricSong: 1` and
+// `bestShow: 1`; with those set jadeite now answers `code: "000000"` but fills
+// `lyricResultData` instead of `songResultData`, so the parser found no
+// `resultList` and search came back empty while the request itself looked
+// healthy. Song search must ask for song results only.
 
 // js-md5 CommonJS/ESM interop (same pattern as src/lib/lxApi.ts)
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -163,6 +169,18 @@ function filterData(rawData: MgSongRaw[][]): MusicInfo[] {
   return list;
 }
 
+/**
+ * A jadeite answer is only usable if it actually carries song rows.
+ *
+ * `code === "000000"` alone is not enough: a successful-looking response can
+ * hold `lyricResultData` (or an empty `resultList`) and no songs at all, which
+ * used to be accepted as `data`, so the legacy fallback below never ran.
+ */
+function hasSongRows(candidate: MgSearchResponse): boolean {
+  const groups = candidate.songResultData?.resultList;
+  return Array.isArray(groups) && groups.some((g) => Array.isArray(g) && g.length > 0);
+}
+
 export async function searchMigu(
   query: string,
   page = 1,
@@ -178,9 +196,12 @@ export async function searchMigu(
       singer: 0,
       tagSong: 1,
       mvSong: 0,
-      bestShow: 1,
+      // `lyricSong` and `bestShow` are deliberately 0: with them on, jadeite
+      // returns `lyricResultData` and no `songResultData` at all, so song search
+      // silently came back empty. See the note at the top of this file.
+      bestShow: 0,
       songlist: 0,
-      lyricSong: 1,
+      lyricSong: 0,
     }),
   );
   const v3Url =
@@ -204,7 +225,7 @@ export async function searchMigu(
     });
     if (v3Res.ok) {
       const candidate = (await v3Res.json()) as MgSearchResponse;
-      if (candidate.code === "000000") data = candidate;
+      if (candidate.code === "000000" && hasSongRows(candidate)) data = candidate;
     }
   } catch {
     // The legacy endpoint below is the durable path when jadeite is unavailable.
@@ -237,7 +258,8 @@ export async function searchMigu(
       throw new Error(`Migu search failed: ${legacyRes.status}`);
     }
     const candidate = (await legacyRes.json()) as MgSearchResponse;
-    if (candidate.code === "000000") data = candidate;
+    // Same rule as jadeite: a "000000" with no song rows is not a usable page.
+    if (candidate.code === "000000" && hasSongRows(candidate)) data = candidate;
   }
 
   if (!data) {

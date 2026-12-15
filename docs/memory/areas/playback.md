@@ -34,6 +34,39 @@ Decision:
 Reason:
 Without `force` the reload is dropped and playback never resumes. Keep `playPending`; it stops a double-press.
 
+## MC-AREA-20261215-f338d31c — "无法播放，请换其他音源" is the audio-load failure, not "no source"
+
+Status: active
+Scope: area:playback
+Entry-Type: decision
+Subject: MC-SUBJ-20261021-96c635c5
+Facet: interface
+Evidence:
+- repo:src/lib/playError.ts
+- repo:src/lib/i18n.ts
+
+Decision:
+That wording is `player.err.invalidAudio`, emitted when a URL was obtained but the audio fetch/decode failed. "没有已启用的音源" (`sources.err.noEnabled`) is a different message from the resolver; seeing invalidAudio means at least one source returned a URL and the failure is downstream of resolution.
+
+Reason:
+Users describing "无法播放，请换其他音源" were misdiagnosed twice as a missing-source problem. Match the exact wording against `src/lib/i18n.ts` before investigating.
+
+## MC-AREA-20261215-f338d31b — The source-race probe fails closed on unreachable URLs
+
+Status: active
+Scope: area:playback
+Entry-Type: decision
+Subject: MC-SUBJ-20261021-96c635c5
+Facet: behavior
+Evidence:
+- repo:src/lib/audioUrlProbe.ts
+
+Decision:
+`fetchContentLength` returns `REJECT` when neither the HEAD nor the Range GET proved the host answers, and when the Range GET gets a non-2xx status unless HEAD already succeeded. Only a reachable host that omitted its length may stay `null` ("couldn't tell"), which `looksLikeRealAudio` still treats as acceptable.
+
+Reason:
+A source script can return a forwarding/proxy URL instantly without contacting anything upstream. With the old fail-open, a probe that threw (DNS failure, 522 empty body) returned `null` and `looksLikeRealAudio` said yes, so the dead link won `raceMusicUrlWave` and the user saw "无法播放，请换其他音源" (invalidAudio). Real sources answering a few hundred ms later never got a turn. Pinned by `scripts/check-audio-url-probe.mjs`.
+
 ## MC-AREA-20261021-00000002 — One owner per playback failure
 
 Status: active
