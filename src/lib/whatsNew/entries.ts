@@ -17,6 +17,50 @@ export type WhatsNewRelease = {
 
 /** Built-in bilingual release notes keyed by package.json version (no leading v). */
 const ENTRIES: Record<string, Record<Lang, WhatsNewCopy>> = {
+  "3.15.0": {
+    zh: {
+      sections: [
+        {
+          title: "🔍 搜索修复",
+          bullets: [
+            "修复：网易云搜索结果一片空白。上游停用了旧的歌曲搜索接口，改用与专辑、歌单搜索相同的接口",
+            "修复：咪咕搜索不到歌曲。请求误开了歌词开关，接口只返回歌词不返回歌曲，现已关闭并补上正确的回退",
+            "修复：从搜索结果点播放提示「无法播放，请换其他音源」。部分失效音源返回的死链抢在真实音源之前被当成了可用地址，现在探测不到内容就会拒绝并继续尝试下一个音源",
+          ],
+        },
+        {
+          title: "🎨 界面修复",
+          bullets: [
+            "修复：更新日志弹窗里同时出现两条滚动条",
+            "修复：鼠标悬停更新日志的「知道了」和退出确认的「退出」按钮时，按钮上边缘会闪烁",
+            "播放队列改用全应用统一的滚动条样式，不再显示粗的原生滚动条",
+            "播放队列的「清空」按钮移到面板右上角关闭按钮下方，不再出现在打开面板时手指停留的位置，避免误触",
+          ],
+        },
+      ],
+    },
+    en: {
+      sections: [
+        {
+          title: "🔍 Search fixes",
+          bullets: [
+            "Fix: NetEase Cloud Music search returned nothing. Upstream retired the old song-search endpoint; it now uses the same one as album and playlist search",
+            "Fix: Migu search found no songs. The request had the lyrics switch on, so the API returned only lyric results and no songs; it is off now and a proper fallback is in place",
+            "Fix: playing from search results showed \"Can't play — try another source\". Some dead links from expired sources were treated as playable and won the race ahead of working sources; a URL whose content cannot be confirmed is now rejected and the next source is tried",
+          ],
+        },
+        {
+          title: "🎨 UI fixes",
+          bullets: [
+            "Fix: the changelog dialog showed two scrollbars at once",
+            "Fix: the top edge of the changelog's \"Got it\" button and the exit dialog's \"Quit\" button flickered on hover",
+            "The play queue now uses the app's shared scrollbar instead of a thick native one",
+            "The play queue's Clear button moved under the close button at the top right, away from where your pointer rests when opening the panel",
+          ],
+        },
+      ],
+    },
+  },
   "3.14.2": {
     zh: {
       sections: [
